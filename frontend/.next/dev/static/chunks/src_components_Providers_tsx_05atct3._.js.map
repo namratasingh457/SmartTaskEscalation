@@ -1,0 +1,6 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 4, "column": 0}, "map": {"version":3,"sources":["file:///C:/Users/namrata.singh/projects/smart-task-escalation-engine/frontend/src/components/Providers.tsx"],"sourcesContent":["'use client';\r\n\r\nimport { QueryClient, QueryClientProvider } from '@tanstack/react-query';\r\nimport { useState } from 'react';\r\n\r\nexport default function Providers({ children }: { children: React.ReactNode }) {\r\n  const [queryClient] = useState(\r\n    () =>\r\n      new QueryClient({\r\n        defaultOptions: { queries: { staleTime: 15_000 } },\r\n      }),\r\n  );\r\n\r\n  return (\r\n    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>\r\n  );\r\n}\r\n"],"names":["Providers","children","queryClient","defaultOptions","queries","staleTime","client"],"mappings":";;;;;AAEA;AAAA;AACA;;;AAHA;;;AAKe,SAASA,UAAU,EAAEC,QAAQ,EAAiC;;IAC3E,MAAM,CAACC,YAAY,GAAG,IAAA,yKAAQ;8BAC5B,IACE,IAAI,+LAAW,CAAC;gBACdC,gBAAgB;oBAAEC,SAAS;wBAAEC,WAAW;oBAAO;gBAAE;YACnD;;IAGJ,qBACE,6LAAC,gNAAmB;QAACC,QAAQJ;kBAAcD;;;;;;AAE/C;GAXwBD;KAAAA"}}]
+}

@@ -1,0 +1,5 @@
+{
+  "/api/v1/escalations/history/route": "app/api/v1/escalations/history/route.js",
+  "/dashboard/page": "app/dashboard/page.js",
+  "/page": "app/page.js"
+}

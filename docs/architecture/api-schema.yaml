@@ -1,0 +1,494 @@
+openapi: 3.0.3
+
+info:
+  title: Smart Task Escalation Engine API
+  version: 1.0.0
+  description: >
+    REST API for managing task escalations, notifications, and audit history.
+    All endpoints require a valid JWT Bearer token unless noted otherwise.
+  contact:
+    name: Engineering Team
+    email: engineering@example.com
+
+servers:
+  - url: https://api.example.com/api/v1
+    description: Production
+  - url: http://localhost:4000/api/v1
+    description: Local development
+
+tags:
+  - name: Escalations
+    description: Create and manage task escalation records
+  - name: Notifications
+    description: Trigger and manage escalation notifications
+  - name: Audit
+    description: Retrieve immutable audit trail
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    EscalationLevel:
+      type: string
+      enum: [L1, L2, L3]
+      description: >
+        L1 = assignee notified,
+        L2 = team lead notified,
+        L3 = manager notified
+
+    EscalationStatus:
+      type: string
+      enum: [open, acknowledged, resolved, closed]
+
+    NotificationChannel:
+      type: string
+      enum: [email, in_app, webhook]
+
+    Priority:
+      type: string
+      enum: [low, medium, high, critical]
+
+    Escalation:
+      type: object
+      required:
+        - id
+        - taskId
+        - level
+        - status
+        - assigneeId
+        - escalatedToId
+        - reason
+        - triggeredAt
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440001"
+        taskId:
+          type: string
+          format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440002"
+        level:
+          $ref: "#/components/schemas/EscalationLevel"
+        status:
+          $ref: "#/components/schemas/EscalationStatus"
+        assigneeId:
+          type: string
+          format: uuid
+          description: The user ID of the original task assignee
+        escalatedToId:
+          type: string
+          format: uuid
+          description: The user ID of the person being escalated to
+        reason:
+          type: string
+          maxLength: 500
+          example: "Task overdue by 48 hours with no activity"
+        triggeredAt:
+          type: string
+          format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateEscalationRequest:
+      type: object
+      required:
+        - taskId
+        - reason
+        - level
+      properties:
+        taskId:
+          type: string
+          format: uuid
+          description: The ID of the task to escalate
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          example: "Task has been overdue for 72 hours with no update from assignee"
+        level:
+          $ref: "#/components/schemas/EscalationLevel"
+        escalatedToId:
+          type: string
+          format: uuid
+          description: >
+            Optional — override the auto-resolved escalation target.
+            Defaults to role-based routing if omitted.
+
+    UpdateEscalationStatusRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          $ref: "#/components/schemas/EscalationStatus"
+        resolutionNote:
+          type: string
+          maxLength: 500
+          description: Optional note explaining the status change
+          example: "Reviewed with assignee; task completed and verified"
+
+    NotificationTriggerRequest:
+      type: object
+      required:
+        - channel
+      properties:
+        channel:
+          $ref: "#/components/schemas/NotificationChannel"
+        recipientOverride:
+          type: string
+          format: uuid
+          description: Optional — send to a specific user instead of the default escalation target
+
+    EscalationHistoryMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+          description: Total number of matching escalation records
+          example: 84
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        totalPages:
+          type: integer
+          example: 5
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+          example: "Validation failed"
+        code:
+          type: string
+          example: "VALIDATION_ERROR"
+        details:
+          type: object
+          additionalProperties: true
+          description: Field-level validation errors
+
+security:
+  - BearerAuth: []
+
+paths:
+  # ─────────────────────────────────────────────────────────────
+  # POST /escalations — Create Escalation
+  # ─────────────────────────────────────────────────────────────
+  /escalations:
+    post:
+      tags: [Escalations]
+      summary: Create escalation
+      description: >
+        Creates a new escalation record for an overdue task.
+        Automatically queues a notification and writes an audit log entry.
+        Requires role: admin, manager, or team_lead.
+      operationId: createEscalation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEscalationRequest"
+            example:
+              taskId: "550e8400-e29b-41d4-a716-446655440002"
+              reason: "Task overdue by 48 hours with no activity logged"
+              level: "L1"
+      responses:
+        "201":
+          description: Escalation created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Escalation"
+              example:
+                data:
+                  id: "550e8400-e29b-41d4-a716-446655440001"
+                  taskId: "550e8400-e29b-41d4-a716-446655440002"
+                  level: "L1"
+                  status: "open"
+                  assigneeId: "user-001"
+                  escalatedToId: "user-002"
+                  reason: "Task overdue by 48 hours with no activity logged"
+                  triggeredAt: "2026-05-21T09:00:00Z"
+                  resolvedAt: null
+                  createdAt: "2026-05-21T09:00:00Z"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "Validation failed"
+                code: "VALIDATION_ERROR"
+                details:
+                  reason: "String must contain at least 10 characters"
+        "401":
+          description: Unauthorized — invalid or missing JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden — insufficient role permissions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Conflict — an open escalation already exists for this task
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "Active escalation already exists for this task"
+                code: "ESCALATION_CONFLICT"
+
+  # ─────────────────────────────────────────────────────────────
+  # GET /escalations/history — Fetch Escalation History
+  # ─────────────────────────────────────────────────────────────
+  /escalations/history:
+    get:
+      tags: [Escalations]
+      summary: Fetch escalation history
+      description: >
+        Returns a paginated list of escalation records.
+        Supports filtering by status, level, task, and date range.
+        All authenticated users may access this endpoint.
+      operationId: getEscalationHistory
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+          description: Page number
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+          description: Records per page
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/EscalationStatus"
+          description: Filter by escalation status
+        - name: level
+          in: query
+          schema:
+            $ref: "#/components/schemas/EscalationLevel"
+          description: Filter by escalation level
+        - name: taskId
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Filter by specific task
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Filter escalations triggered on or after this timestamp
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Filter escalations triggered on or before this timestamp
+      responses:
+        "200":
+          description: Escalation history retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Escalation"
+                  meta:
+                    $ref: "#/components/schemas/EscalationHistoryMeta"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  # ─────────────────────────────────────────────────────────────
+  # PATCH /escalations/{id}/status — Update Escalation Status
+  # ─────────────────────────────────────────────────────────────
+  /escalations/{id}/status:
+    patch:
+      tags: [Escalations]
+      summary: Update escalation status
+      description: >
+        Updates the lifecycle status of an existing escalation.
+        Transitioning to 'resolved' or 'closed' requires a resolutionNote.
+        Requires role: admin, manager, or team_lead.
+      operationId: updateEscalationStatus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The escalation ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEscalationStatusRequest"
+            example:
+              status: "resolved"
+              resolutionNote: "Task completed and verified by team lead"
+      responses:
+        "200":
+          description: Status updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Escalation"
+        "400":
+          description: Invalid status transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "Cannot transition from 'closed' to 'open'"
+                code: "INVALID_STATUS_TRANSITION"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Escalation not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  # ─────────────────────────────────────────────────────────────
+  # POST /escalations/{id}/notify — Trigger Notification
+  # ─────────────────────────────────────────────────────────────
+  /escalations/{id}/notify:
+    post:
+      tags: [Notifications]
+      summary: Trigger notification
+      description: >
+        Manually triggers a notification for an existing escalation.
+        Publishes to the specified channel (email, in_app, or webhook).
+        Requires role: admin or manager.
+      operationId: triggerNotification
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The escalation ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationTriggerRequest"
+            example:
+              channel: "email"
+      responses:
+        "202":
+          description: Notification queued successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      notificationId:
+                        type: string
+                        format: uuid
+                      channel:
+                        $ref: "#/components/schemas/NotificationChannel"
+                      status:
+                        type: string
+                        enum: [queued]
+                      queuedAt:
+                        type: string
+                        format: date-time
+              example:
+                data:
+                  notificationId: "notif-001"
+                  channel: "email"
+                  status: "queued"
+                  queuedAt: "2026-05-21T09:05:00Z"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Escalation not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Notification recently sent — rate limit cooldown active
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "Notification cooldown active. Retry after 300 seconds."
+                code: "NOTIFICATION_RATE_LIMITED"
